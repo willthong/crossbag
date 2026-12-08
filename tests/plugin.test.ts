@@ -99,6 +99,7 @@ describe('setup wizard config', () => {
       auth_body: buildTokenRequest(formValues).body,
       sync_limit: 50,
       wallabag_dir: '/Wallabag',
+      dest_dir: '/Wallabag',
       date_prefixed_filenames: false,
       prune_on_sync: true,
       sync_favourites: false,
@@ -220,32 +221,29 @@ describe('setup wizard form', () => {
     expect(buttonByText(container, 'Save')).toBeDefined();
   });
 
-  it('gives each action button its own colour variant', () => {
+  it('titles the card and styles buttons with the host classes', () => {
     const container = document.createElement('div');
 
     renderForm(container, makeApi());
 
-    const variants = ['Test Connection', 'Save', 'Sync'].map(
-      (label) => buttonByText(container, label).className,
-    );
-
-    expect(variants).toEqual([
-      'cbag-btn cbag-btn-secondary',
-      'cbag-btn cbag-btn-primary',
-      'cbag-btn cbag-btn-accent',
-    ]);
+    expect(container.querySelector('h2')?.textContent).toBe('Crossbag');
+    expect(
+      ['Test Connection', 'Save', 'Sync'].map(
+        (label) => buttonByText(container, label).className,
+      ),
+    ).toEqual(['btn-small', 'btn-small btn-add', 'btn-small']);
+    expect(container.querySelector('style')).toBeNull();
   });
 
-  it('injects its stylesheet once even when the form renders twice', () => {
-    const first = document.createElement('div');
-    renderForm(first, makeApi());
+  it('lays each field out as a host setting row', () => {
+    const container = document.createElement('div');
 
-    const styles = first.querySelectorAll('style[data-cbag-styles]');
-    expect(styles).toHaveLength(1);
-    expect(styles[0]?.textContent ?? '').toContain('.cbag-btn-primary');
+    renderForm(container, makeApi());
 
-    renderForm(first, makeApi());
-    expect(first.querySelectorAll('style[data-cbag-styles]')).toHaveLength(1);
+    const rows = container.querySelectorAll(
+      '.setting-row .setting-name + .setting-control input',
+    );
+    expect(rows).toHaveLength(10);
   });
 
   it('saves the form values as UTF-8 JSON in config.json', async () => {
@@ -257,10 +255,13 @@ describe('setup wizard form', () => {
     buttonByText(container, 'Save').click();
 
     await vi.waitFor(() => {
-      expect(api.writeFile).toHaveBeenCalledTimes(1);
+      expect(api.writeFile).toHaveBeenCalledTimes(2);
     });
 
-    const call = api.writeFile.mock.calls[0];
+    expect(api.writeFile.mock.calls[0]).toEqual([
+      `${PLUGIN_DIR}/token.json`, encodeBase64Utf8('{}'),
+    ]);
+    const call = api.writeFile.mock.calls[1];
     expect(call).toBeDefined();
     if (call === undefined) {
       throw new Error('writeFile was not called');
@@ -280,6 +281,7 @@ describe('setup wizard form', () => {
       auth_body: buildTokenRequest(formValues).body,
       sync_limit: 50,
       wallabag_dir: '/Wallabag',
+      dest_dir: '/Wallabag',
       date_prefixed_filenames: false,
       prune_on_sync: true,
       sync_favourites: false,
@@ -561,6 +563,7 @@ describe('article folder', () => {
     });
 
     expect(config.wallabag_dir).toBe('/Books/Articles');
+    expect(config.dest_dir).toBe(config.wallabag_dir);
   });
 
   it('falls back to /Wallabag for a legacy form without the field', () => {
@@ -570,6 +573,7 @@ describe('article folder', () => {
     const config = buildConfig(legacy as SetupFormValues);
 
     expect(config.wallabag_dir).toBe(DEFAULT_WALLABAG_DIR);
+    expect(config.dest_dir).toBe(DEFAULT_WALLABAG_DIR);
   });
 
   it('normalizes an empty, relative, root or traversal value to the default', () => {

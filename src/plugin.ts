@@ -197,6 +197,7 @@ export function encodeBase64Utf8(text: string): string {
 
 /** Map setup-wizard form values to the wallabag config file shape. */
 export function buildConfig(values: SetupFormValues): WallabagConfig {
+  const dir = normalizeWallabagDir(values.wallabagDir);
   return {
     server_url: normalizeServerUrl(values.serverUrl),
     client_id: values.clientId,
@@ -207,7 +208,9 @@ export function buildConfig(values: SetupFormValues): WallabagConfig {
     // wizard stores the finished, encoded body for it to send verbatim.
     auth_body: buildTokenRequest(values).body,
     sync_limit: parseSyncLimit(values.syncLimit),
-    wallabag_dir: normalizeWallabagDir(values.wallabagDir),
+    wallabag_dir: dir,
+    // CrossPoint uses this literal config key for on-reader downloads.
+    dest_dir: dir,
     date_prefixed_filenames: values.datePrefixedFilenames === 'true',
     // A form rendered before the checkbox existed omits the key; pruning is
     // the intended default, so only an explicit "off" turns it off.
@@ -423,6 +426,9 @@ async function saveConfig(
   const payload = encodeBase64Utf8(JSON.stringify(config));
 
   try {
+    // Invalidate the old cached token before changing credentials/server.
+    // Otherwise the reader could send a previous account's token to a new URL.
+    await api.writeFile(pluginFilePath(api.dir, TOKEN_PATH), encodeBase64Utf8('{}'));
     await api.writeFile(pluginFilePath(api.dir, CONFIG_PATH), payload);
     setAlert(
       alert,
@@ -434,48 +440,9 @@ async function saveConfig(
 }
 
 /**
- * Button styling for the wizard, kept in the plugin rather than borrowed from
- * the firmware's WebUI: the plugin API hands us a bare container and promises
- * nothing about the host's stylesheet or class names.
+ * Buttons use the firmware WebUI's own classes (`btn-small`, `btn-add`) so the
+ * wizard matches the other plugin cards instead of carrying its own stylesheet.
  */
-const BUTTON_STYLES = `
-.cbag-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.75rem 0; }
-.cbag-btn {
-  appearance: none;
-  border: 1px solid transparent;
-  border-radius: 0.4rem;
-  padding: 0.5rem 1rem;
-  font: inherit;
-  font-weight: 600;
-  line-height: 1.2;
-  cursor: pointer;
-  transition: filter 120ms ease, box-shadow 120ms ease;
-}
-.cbag-btn:hover:enabled { filter: brightness(1.08); }
-.cbag-btn:active:enabled { filter: brightness(0.92); }
-.cbag-btn:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
-.cbag-btn:disabled { cursor: progress; opacity: 0.6; }
-.cbag-btn-secondary { background: #e2e8f0; border-color: #cbd5e1; color: #1e293b; }
-.cbag-btn-primary { background: #2563eb; border-color: #1d4ed8; color: #ffffff; }
-.cbag-btn-accent { background: #059669; border-color: #047857; color: #ffffff; }
-@media (prefers-color-scheme: dark) {
-  .cbag-btn-secondary { background: #334155; border-color: #475569; color: #f1f5f9; }
-  .cbag-btn-primary { background: #3b82f6; border-color: #2563eb; }
-  .cbag-btn-accent { background: #10b981; border-color: #059669; }
-}
-`;
-
-/** Inject the wizard's stylesheet once, however often the form re-renders. */
-function ensureButtonStyles(container: HTMLElement): void {
-  if (container.querySelector('style[data-cbag-styles]') !== null) {
-    return;
-  }
-  const style = document.createElement('style');
-  style.setAttribute('data-cbag-styles', '');
-  style.textContent = BUTTON_STYLES;
-  container.append(style);
-}
-
 function addButton(
   parent: HTMLElement,
   label: string,
@@ -484,10 +451,11 @@ function addButton(
 ): HTMLButtonElement {
   const button = document.createElement('button');
   button.type = 'button';
-  button.className = `cbag-btn cbag-btn-${variant}`;
+  button.className = variant === 'primary' ? 'btn-small btn-add' : 'btn-small';
   button.textContent = label;
   button.addEventListener('click', onClick);
   parent.append(button);
+  parent.append(' ');
   return button;
 }
 
@@ -507,6 +475,9 @@ function summarize(result: SyncResult, lastLine?: string): string {
 
   if (result.pruned !== undefined) {
     summary += ` · ${result.pruned} pruned`;
+  }
+  if (result.unfetchable > 0) {
+    summary += ` · ${result.unfetchable} left out (wallabag has no content)`;
   }
 
   if (result.limitHit) {
@@ -617,12 +588,19 @@ export function renderForm(
   api: CrossPointApi,
   fetchImpl: FetchLike = globalThis.fetch,
 ): void {
+  const heading = document.createElement('h2');
+  heading.textContent = 'Crossbag';
   const form = document.createElement('form');
   const inputs = {} as InputMap;
 
   for (const field of FIELDS) {
-    const label = document.createElement('label');
-    label.textContent = field.label;
+    const row = document.createElement('div');
+    row.className = 'setting-row';
+    const name = document.createElement('span');
+    name.className = 'setting-name';
+    name.textContent = field.label;
+    const control = document.createElement('span');
+    control.className = 'setting-control';
     const input = document.createElement('input');
     input.type = field.type;
     input.name = field.name;
@@ -637,8 +615,9 @@ export function renderForm(
     if (field.max !== undefined) {
       input.max = field.max;
     }
-    label.append(input);
-    form.append(label);
+    control.append(input);
+    row.append(name, control);
+    form.append(row);
     inputs[field.name] = input;
   }
 
@@ -657,7 +636,7 @@ export function renderForm(
   status.setAttribute('data-sync-status', '');
 
   const actions = document.createElement('div');
-  actions.className = 'cbag-actions';
+  actions.className = 'setting-row';
 
   addButton(actions, 'Test Connection', 'secondary', () => {
     void testConnection(inputs, api, alert);
@@ -673,8 +652,7 @@ export function renderForm(
   form.append(status);
   form.append(alert);
 
-  ensureButtonStyles(container);
-  container.append(form);
+  container.append(heading, form);
 }
 
 /** Characters that are illegal in filenames on the device or on FAT storage. */
@@ -880,6 +858,8 @@ export interface SyncResult {
   pulled: number;
   failed: number;
   skipped: number;
+  /** Articles left out because wallabag could not fetch their content. */
+  unfetchable: number;
   reachedEnd: boolean;
   limitHit: boolean;
   interrupted: boolean;
@@ -1024,6 +1004,7 @@ export function buildSyncDeps(api: SyncDepsApi, fetchImpl: FetchLike): SyncDeps 
 
 const SYNC_STATE_PATH = 'sync-state.json';
 const CONFIG_PATH = 'config.json';
+const TOKEN_PATH = 'token.json';
 // The device relay buffers a whole reply in RAM and refuses anything over
 // 32 KB. A wallabag metadata entry carries URLs, annotations, tags and the
 // article's original HTTP headers, so 16 per page can overflow. The on-reader
@@ -1036,7 +1017,19 @@ interface SyncArticle {
   id: number;
   title: string;
   created_at: string;
+  /**
+   * The listing shows the signature of a failed content fetch: zero reading
+   * time and no HTTP status. Only a hint; `hasNoContent` confirms it.
+   */
+  maybeEmpty?: boolean;
 }
+
+/**
+ * The text wallabag stores as an article's content when it could not fetch the
+ * page ("wallabag can't retrieve contents for this article. Please
+ * troubleshoot this issue."). Exporting such an article yields a useless EPUB.
+ */
+const NO_CONTENT_MARKER = "can't retrieve contents for this article";
 
 /**
  * The `YYMMDD` prefix for an ISO timestamp's leading date, so a lexical sort
@@ -1171,7 +1164,7 @@ function parseEntriesPage(body: string): EntriesPage | undefined {
     if (!isRecord(item)) {
       return undefined;
     }
-    const { id, title, created_at } = item;
+    const { id, title, created_at, reading_time, http_status } = item;
     if (typeof id !== 'number' || !Number.isInteger(id)) {
       return undefined;
     }
@@ -1179,6 +1172,9 @@ function parseEntriesPage(body: string): EntriesPage | undefined {
       id,
       title: typeof title === 'string' ? title : '',
       created_at: typeof created_at === 'string' ? created_at : '',
+      maybeEmpty:
+        reading_time === 0 &&
+        (http_status === undefined || http_status === null || http_status === ''),
     });
   }
 
@@ -1187,6 +1183,37 @@ function parseEntriesPage(body: string): EntriesPage | undefined {
     page: typeof parsed.page === 'number' ? parsed.page : 1,
     pages: typeof parsed.pages === 'number' ? parsed.pages : 1,
   };
+}
+
+/**
+ * Whether wallabag holds only its "can't retrieve contents" placeholder for
+ * this article. Reads the single entry, which is small for such an article.
+ * Any failure answers false so a flaky check never hides a real article.
+ */
+async function hasNoContent(
+  deps: SyncDeps,
+  config: WallabagConfig,
+  authHeaders: Record<string, string>,
+  id: number,
+): Promise<boolean> {
+  try {
+    const response = await deps.relay(
+      'GET',
+      `${normalizeServerUrl(config.server_url)}/api/entries/${id}`,
+      authHeaders,
+    );
+    if (!isOk(response.status)) {
+      return false;
+    }
+    const parsed: unknown = JSON.parse(response.body);
+    return (
+      isRecord(parsed) &&
+      typeof parsed.content === 'string' &&
+      parsed.content.includes(NO_CONTENT_MARKER)
+    );
+  } catch {
+    return false;
+  }
 }
 
 interface EntriesWalk {
@@ -1655,6 +1682,7 @@ export async function runSync(
   let pulled = 0;
   let failed = 0;
   let skipped = 0;
+  let unfetchable = 0;
   let pruned: number | undefined;
   let listingReachedEnd: boolean;
   let limitHit = false;
@@ -1749,6 +1777,16 @@ export async function runSync(
         title: article.title,
       });
 
+      // Not recorded in the ledger: re-fetching the article in wallabag fixes
+      // it, and the next sync should then pick it up.
+      if (
+        article.maybeEmpty === true &&
+        (await hasNoContent(deps, config, authHeaders, article.id))
+      ) {
+        unfetchable += 1;
+        continue;
+      }
+
       const datePrefix = config.date_prefixed_filenames
         ? formatDatePrefix(article.created_at)
         : undefined;
@@ -1792,6 +1830,7 @@ export async function runSync(
     pulled,
     failed,
     skipped,
+    unfetchable,
     reachedEnd: listingReachedEnd && !interrupted && !limitHit,
     limitHit,
     interrupted,

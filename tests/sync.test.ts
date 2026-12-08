@@ -51,14 +51,24 @@ function entry(
 
 function entriesPage(
   ids: number[],
-  meta: { page?: number; pages?: number; createdAt?: string } = {},
+  meta: {
+    page?: number;
+    pages?: number;
+    createdAt?: string;
+    noContentIds?: number[];
+  } = {},
 ): string {
   return JSON.stringify({
     page: meta.page ?? 1,
     pages: meta.pages ?? 1,
     total: ids.length,
     _embedded: {
-      items: ids.map((id) => entry(id, undefined, meta.createdAt)),
+      items: ids.map((id) => ({
+        ...entry(id, undefined, meta.createdAt),
+        ...(meta.noContentIds?.includes(id)
+          ? { reading_time: 0, http_status: null }
+          : {}),
+      })),
     },
   });
 }
@@ -126,6 +136,10 @@ interface HarnessOptions {
     id: number,
   ) => Error | { status: number; body: string } | undefined;
   deleteStatus?: (path: string) => number;
+  /** Ids whose listing shows a failed content fetch (0 min, no status). */
+  noContentIds?: number[];
+  /** Ids whose single-entry read holds wallabag's placeholder content. */
+  placeholderIds?: number[];
 }
 
 function makeHarness(options: HarnessOptions) {
@@ -155,7 +169,13 @@ function makeHarness(options: HarnessOptions) {
       const id = Number(entryId);
       const response = options.entryResponse?.(id) ?? {
         status: 200,
-        body: JSON.stringify({ id, is_archived: 0 }),
+        body: JSON.stringify({
+          id,
+          is_archived: 0,
+          content: options.placeholderIds?.includes(id)
+            ? "wallabag can't retrieve contents for this article. Please troubleshoot this issue."
+            : '<p>Real content</p>',
+        }),
       };
       if (response instanceof Error) {
         throw response;
@@ -183,6 +203,7 @@ function makeHarness(options: HarnessOptions) {
         page,
         pages: pages.length,
         createdAt: options.createdAt,
+        noContentIds: options.noContentIds,
       }),
     };
   });
@@ -929,6 +950,81 @@ describe('runSync sync-state', () => {
     };
 
     expect(state.articles['1']?.status).toBe('pulled');
+  });
+});
+
+describe('runSync articles wallabag could not fetch', () => {
+  it('skips an article whose content is the placeholder', async () => {
+    const harness = makeHarness({
+      pages: [[1, 2, 3]],
+      noContentIds: [2],
+      placeholderIds: [2],
+    });
+
+    const result = await runSync(harness.deps, configWithLimit(10));
+
+    expect(harness.fetchCalls.map((call) => call.id)).toEqual([1, 3]);
+    expect(result).toMatchObject({ pulled: 2, unfetchable: 1, failed: 0 });
+  });
+
+  it('still downloads a suspect article that has real content', async () => {
+    const harness = makeHarness({ pages: [[1, 2]], noContentIds: [2] });
+
+    const result = await runSync(harness.deps, configWithLimit(10));
+
+    expect(harness.fetchCalls.map((call) => call.id)).toEqual([1, 2]);
+    expect(result.unfetchable).toBe(0);
+  });
+
+  it('downloads a suspect article when the confirming read fails', async () => {
+    const harness = makeHarness({
+      pages: [[1]],
+      noContentIds: [1],
+      entryResponse: () => new Error('/api/relay: large bodies'),
+    });
+
+    const result = await runSync(harness.deps, configWithLimit(10));
+
+    expect(harness.fetchCalls.map((call) => call.id)).toEqual([1]);
+    expect(result.unfetchable).toBe(0);
+  });
+
+  it('does not read entries for articles without the failure signature', async () => {
+    const harness = makeHarness({ pages: [[1, 2]], placeholderIds: [1, 2] });
+
+    await runSync(harness.deps, configWithLimit(10));
+
+    expect(entryCalls(harness.relay)).toEqual([]);
+    expect(harness.fetchCalls).toHaveLength(2);
+  });
+
+  it('does not spend the batch limit on left-out articles', async () => {
+    const harness = makeHarness({
+      pages: [[1, 2, 3]],
+      noContentIds: [1, 2],
+      placeholderIds: [1, 2],
+    });
+
+    const result = await runSync(harness.deps, configWithLimit(1));
+
+    expect(harness.fetchCalls.map((call) => call.id)).toEqual([3]);
+    expect(result).toMatchObject({ pulled: 1, unfetchable: 2 });
+  });
+
+  it('does not record left-out articles, so a later fix is picked up', async () => {
+    const harness = makeHarness({
+      pages: [[1]],
+      noContentIds: [1],
+      placeholderIds: [1],
+    });
+
+    await runSync(harness.deps, configWithLimit(10));
+
+    const [write] = harness.writes;
+    const state = JSON.parse(decodeBase64(write?.data ?? '')) as {
+      articles: Record<string, unknown>;
+    };
+    expect(state.articles['1']).toBeUndefined();
   });
 });
 

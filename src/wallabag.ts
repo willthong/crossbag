@@ -71,6 +71,8 @@ export const WallabagConfigSchema = z.object({
   // Optional and defaulting to the historical folder, so a config written
   // before the field existed keeps working. Sync normalizes invalid values.
   wallabag_dir: z.string().default('/Wallabag'),
+  // Mirror of wallabag_dir understood by the native CrossPoint catalog.
+  dest_dir: z.string().optional(),
 });
 
 export type WallabagTag = z.infer<typeof WallabagTagSchema>;

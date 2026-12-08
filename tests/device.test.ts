@@ -7,14 +7,16 @@ import { DeviceSchema, TemplateStringSchema } from '../src/device';
 interface RawDevice {
   title: string;
   config: { file: string };
+  token: { file: string; path: string };
   auth: {
+    type: string;
     request: {
       method: string;
       url: string;
       headers: Record<string, string>;
       body: string;
     };
-    token: { path?: string };
+    token_path: string;
   };
   browse: {
     format: 'json' | 'xml';
@@ -91,14 +93,38 @@ describe('device catalog', () => {
     expect(parsed.config.file).toBe('config.json');
     expect(parsed.auth.request.url)
       .toBe('{cfg.server_url}/oauth/v2/token');
-    expect(parsed.auth.token.path).toBe('access_token');
+    expect(parsed.auth.type).toBe('password');
+    expect(parsed.auth.token_path).toBe('access_token');
+    expect(parsed.token).toEqual({ file: 'token.json', path: 'access_token' });
     expect(parsed.browse.items).toBe('_embedded.items');
     expect(parsed.browse.page_size).toBe(8);
     expect(parsed.browse.fields.url).toBe('url');
     expect(parsed.download.url)
       .toBe('{cfg.server_url}/api/entries/{id}/export.epub');
-    expect(parsed.download.dest_dir).toBe('{cfg.wallabag_dir}');
+    expect(parsed.download.dest_dir).toBe('/Wallabag');
     expect(parsed.download.filename).toBe('{title}.epub');
+  });
+
+  it('rejects the legacy auth block that firmware treated as token-less', () => {
+    const { request } = device.auth;
+    const auth = { request, token: { path: 'access_token' } };
+    const { title, config, browse, download } = device;
+
+    expect(() => DeviceSchema.parse({ title, config, auth, browse, download }))
+      .toThrow();
+  });
+
+  it('requires explicit password auth and a token cache file', () => {
+    const auth = { ...device.auth, type: 'device_code' };
+    expect(() => DeviceSchema.parse({ ...device, auth })).toThrow(/type/i);
+
+    const token = { path: 'access_token' };
+    expect(() => DeviceSchema.parse({ ...device, token })).toThrow(/file/i);
+  });
+
+  it('rejects an unexpanded download directory template', () => {
+    const download = { ...device.download, dest_dir: '{cfg.wallabag_dir}' };
+    expect(() => DeviceSchema.parse({ ...device, download })).toThrow(/dest_dir/i);
   });
 
   it('rejects a browse block with no url', () => {

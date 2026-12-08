@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.1.3
+
+- Feature: Sync leaves out articles wallabag could not fetch (the stored
+  content is "wallabag can't retrieve contents for this article"). They are
+  spotted by a zero reading time and no HTTP status in the listing, then
+  confirmed with one small read of the entry. They do not use up the batch,
+  are not recorded, and are picked up once the article is re-fetched in
+  wallabag; the summary reports how many were left out.
+
+## 0.1.2
+
+- Change: the setup wizard now shows a "Crossbag" heading and uses the
+  reader WebUI's own setting-row and button classes instead of a bundled
+  stylesheet, so it matches the other plugin cards.
+
+## 0.1.1
+
+- Fix: declare password-grant authentication and the top-level token cache
+  in the on-reader manifest; invalidate cached tokens on credential changes.
+- Fix: use a literal catalog destination and the firmware's `dest_dir`
+  config override instead of an unsupported path template. Re-save existing
+  custom article folders once after upgrading.
+
 ## 0.1.0
 
 - Initial release: setup wizard, on-reader catalog, and EPUB download.

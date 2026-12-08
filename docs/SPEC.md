@@ -46,8 +46,11 @@ Runtime files in the plugin folder on the SD card, not listed in
 `manifest.json → files`:
 
 - `config.json` — credentials, the pre-encoded `auth_body`, `wallabag_dir`,
-  `sync_limit`, `date_prefixed_filenames`, `prune_on_sync`, and
+  the firmware's `dest_dir` override, `sync_limit`, `date_prefixed_filenames`,
+  `prune_on_sync`, and
   `sync_favourites` written by the wizard
+- `token.json` — native catalog access token, refreshed by firmware and cleared
+  when credentials are saved
 - `sync-state.json` — Sync's ledger of attempted articles and statuses
 
 ## Wallabag API integration
@@ -56,7 +59,8 @@ Runtime files in the plugin folder on the SD card, not listed in
   form-encoded body as `config.json`'s `auth_body`, and `device.json` sends
   `{cfg.auth_body}` verbatim: the firmware substitutes `{cfg.KEY}` values raw
   in bodies, so per-field substitution would corrupt a password containing
-  `&` or `+` (see ADR 0005)
+  `&` or `+` (see ADR 0005). The catalog explicitly uses password auth
+  and declares the top-level token cache and response token path.
 - **Browse**:
   `GET /api/entries?archive=0&sort=created&order=desc&page={page}&perPage={limit}`
 - **Favourites**: when `sync_favourites` is on, Sync walks
@@ -66,7 +70,8 @@ Runtime files in the plugin folder on the SD card, not listed in
   `404`, or on a truthy `is_archived` unless it is also starred while
   `sync_favourites` is on; never on an error or unreadable reply
 - **Download**: `GET /api/entries/{id}/export.epub`; `device.json` writes it
-  under `{cfg.wallabag_dir}`, and Sync uses the same normalized folder for
+  under the literal default `/Wallabag` or the firmware's `config.dest_dir`
+  override. The wizard stores the same normalized path as `wallabag_dir` for
   listing, sidecars, downloads, and Prune deletes
 - **Delete**: same-origin `POST /delete` with form field `path`, one file at a
   time (see ADR 0003); paths are always scoped to the configured article

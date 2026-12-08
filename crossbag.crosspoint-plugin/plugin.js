@@ -90,6 +90,7 @@
     return btoa(binary);
   }
   function buildConfig(values) {
+    let dir = normalizeWallabagDir(values.wallabagDir);
     return {
       server_url: normalizeServerUrl(values.serverUrl),
       client_id: values.clientId,
@@ -100,7 +101,9 @@
       // wizard stores the finished, encoded body for it to send verbatim.
       auth_body: buildTokenRequest(values).body,
       sync_limit: parseSyncLimit(values.syncLimit),
-      wallabag_dir: normalizeWallabagDir(values.wallabagDir),
+      wallabag_dir: dir,
+      // CrossPoint uses this literal config key for on-reader downloads.
+      dest_dir: dir,
       date_prefixed_filenames: values.datePrefixedFilenames === "true",
       // A form rendered before the checkbox existed omits the key; pruning is
       // the intended default, so only an explicit "off" turns it off.
@@ -240,7 +243,7 @@
     }
     let config = buildConfig(values), payload = encodeBase64Utf8(JSON.stringify(config));
     try {
-      await api.writeFile(pluginFilePath(api.dir, CONFIG_PATH), payload), setAlert(
+      await api.writeFile(pluginFilePath(api.dir, TOKEN_PATH), encodeBase64Utf8("{}")), await api.writeFile(pluginFilePath(api.dir, CONFIG_PATH), payload), setAlert(
         alert,
         "Credentials saved. Switch to your device to browse articles."
       );
@@ -248,48 +251,16 @@
       setAlert(alert, `Could not save credentials: ${describeError(error)}`);
     }
   }
-  var BUTTON_STYLES = `
-.cbag-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.75rem 0; }
-.cbag-btn {
-  appearance: none;
-  border: 1px solid transparent;
-  border-radius: 0.4rem;
-  padding: 0.5rem 1rem;
-  font: inherit;
-  font-weight: 600;
-  line-height: 1.2;
-  cursor: pointer;
-  transition: filter 120ms ease, box-shadow 120ms ease;
-}
-.cbag-btn:hover:enabled { filter: brightness(1.08); }
-.cbag-btn:active:enabled { filter: brightness(0.92); }
-.cbag-btn:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
-.cbag-btn:disabled { cursor: progress; opacity: 0.6; }
-.cbag-btn-secondary { background: #e2e8f0; border-color: #cbd5e1; color: #1e293b; }
-.cbag-btn-primary { background: #2563eb; border-color: #1d4ed8; color: #ffffff; }
-.cbag-btn-accent { background: #059669; border-color: #047857; color: #ffffff; }
-@media (prefers-color-scheme: dark) {
-  .cbag-btn-secondary { background: #334155; border-color: #475569; color: #f1f5f9; }
-  .cbag-btn-primary { background: #3b82f6; border-color: #2563eb; }
-  .cbag-btn-accent { background: #10b981; border-color: #059669; }
-}
-`;
-  function ensureButtonStyles(container) {
-    if (container.querySelector("style[data-cbag-styles]") !== null)
-      return;
-    let style = document.createElement("style");
-    style.setAttribute("data-cbag-styles", ""), style.textContent = BUTTON_STYLES, container.append(style);
-  }
   function addButton(parent, label, variant, onClick) {
     let button = document.createElement("button");
-    return button.type = "button", button.className = `cbag-btn cbag-btn-${variant}`, button.textContent = label, button.addEventListener("click", onClick), parent.append(button), button;
+    return button.type = "button", button.className = variant === "primary" ? "btn-small btn-add" : "btn-small", button.textContent = label, button.addEventListener("click", onClick), parent.append(button), parent.append(" "), button;
   }
   function asSyncApi(api) {
     return typeof api.fetchToSd == "function" ? api : void 0;
   }
   function summarize(result, lastLine) {
     let summary = `${result.pulled} pulled \xB7 ${result.failed} failed (retries next sync) \xB7 ${result.skipped} skipped (deleted server-side)`;
-    return result.pruned !== void 0 && (summary += ` \xB7 ${result.pruned} pruned`), result.limitHit && (summary += " \u2014 more unread articles remain."), result.interrupted && (summary += " \u2014 the sync did not reach the end of the list.", result.stopReason !== void 0 && (summary += ` Reason: ${result.stopReason}`), lastLine !== void 0 && (summary = `${lastLine} \u2014 ${summary}`)), summary;
+    return result.pruned !== void 0 && (summary += ` \xB7 ${result.pruned} pruned`), result.unfetchable > 0 && (summary += ` \xB7 ${result.unfetchable} left out (wallabag has no content)`), result.limitHit && (summary += " \u2014 more unread articles remain."), result.interrupted && (summary += " \u2014 the sync did not reach the end of the list.", result.stopReason !== void 0 && (summary += ` Reason: ${result.stopReason}`), lastLine !== void 0 && (summary = `${lastLine} \u2014 ${summary}`)), summary;
   }
   async function syncArticles(api, status, fetchImpl, button) {
     if (button.disabled)
@@ -333,12 +304,18 @@
       }
   }
   function renderForm(container, api, fetchImpl = globalThis.fetch) {
+    let heading = document.createElement("h2");
+    heading.textContent = "Crossbag";
     let form = document.createElement("form"), inputs = {};
     for (let field of FIELDS) {
-      let label = document.createElement("label");
-      label.textContent = field.label;
+      let row = document.createElement("div");
+      row.className = "setting-row";
+      let name = document.createElement("span");
+      name.className = "setting-name", name.textContent = field.label;
+      let control = document.createElement("span");
+      control.className = "setting-control";
       let input = document.createElement("input");
-      input.type = field.type, input.name = field.name, field.type === "checkbox" ? input.checked = field.value === "true" : input.value = field.value, field.min !== void 0 && (input.min = field.min), field.max !== void 0 && (input.max = field.max), label.append(input), form.append(label), inputs[field.name] = input;
+      input.type = field.type, input.name = field.name, field.type === "checkbox" ? input.checked = field.value === "true" : input.value = field.value, field.min !== void 0 && (input.min = field.min), field.max !== void 0 && (input.max = field.max), control.append(input), row.append(name, control), form.append(row), inputs[field.name] = input;
     }
     loadPrefillValues(api, fetchImpl).then((values) => {
       values !== void 0 && applyPrefill(inputs, values);
@@ -348,7 +325,7 @@
     let status = document.createElement("p");
     status.setAttribute("data-sync-status", "");
     let actions = document.createElement("div");
-    actions.className = "cbag-actions", addButton(actions, "Test Connection", "secondary", () => {
+    actions.className = "setting-row", addButton(actions, "Test Connection", "secondary", () => {
       testConnection(inputs, api, alert);
     }), addButton(actions, "Save", "primary", () => {
       saveConfig(inputs, api, alert);
@@ -356,7 +333,7 @@
     let syncButton = addButton(actions, "Sync", "accent", () => {
       syncArticles(api, status, fetchImpl, syncButton);
     });
-    form.append(actions), form.append(status), form.append(alert), ensureButtonStyles(container), container.append(form);
+    form.append(actions), form.append(status), form.append(alert), container.append(heading, form);
   }
   var ILLEGAL_FILENAME_CHARS = /[\\/:*?"<>|\u0000-\u001f\u007f]/g;
   function sanitizeFilenamePart(raw) {
@@ -489,7 +466,7 @@
       })).status })
     };
   }
-  var SYNC_STATE_PATH = "sync-state.json", CONFIG_PATH = "config.json", ENTRIES_PER_PAGE = 8, MIN_ENTRIES_PER_PAGE = 1;
+  var SYNC_STATE_PATH = "sync-state.json", CONFIG_PATH = "config.json", TOKEN_PATH = "token.json", ENTRIES_PER_PAGE = 8, MIN_ENTRIES_PER_PAGE = 1, NO_CONTENT_MARKER = "can't retrieve contents for this article";
   function formatDatePrefix(createdAt) {
     return !/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?/.test(
       createdAt
@@ -567,13 +544,14 @@
     for (let item of rawItems) {
       if (!isRecord(item))
         return;
-      let { id, title, created_at } = item;
+      let { id, title, created_at, reading_time, http_status } = item;
       if (typeof id != "number" || !Number.isInteger(id))
         return;
       items.push({
         id,
         title: typeof title == "string" ? title : "",
-        created_at: typeof created_at == "string" ? created_at : ""
+        created_at: typeof created_at == "string" ? created_at : "",
+        maybeEmpty: reading_time === 0 && (http_status == null || http_status === "")
       });
     }
     return {
@@ -581,6 +559,21 @@
       page: typeof parsed.page == "number" ? parsed.page : 1,
       pages: typeof parsed.pages == "number" ? parsed.pages : 1
     };
+  }
+  async function hasNoContent(deps, config, authHeaders, id) {
+    try {
+      let response = await deps.relay(
+        "GET",
+        `${normalizeServerUrl(config.server_url)}/api/entries/${id}`,
+        authHeaders
+      );
+      if (!isOk(response.status))
+        return !1;
+      let parsed = JSON.parse(response.body);
+      return isRecord(parsed) && typeof parsed.content == "string" && parsed.content.includes(NO_CONTENT_MARKER);
+    } catch {
+      return !1;
+    }
   }
   async function walkEntries(deps, config, authHeaders, filter, onProgress) {
     let items = [], seen = /* @__PURE__ */ new Set(), page = 1, pageSize = ENTRIES_PER_PAGE;
@@ -798,7 +791,7 @@
         { cause: error }
       );
     }
-    let state = await loadSyncState(deps), sidecarIds = await readSidecarIds(deps, dir, files), nextState = { articles: { ...state.articles } }, limit = syncLimitOf(config), pulled = 0, failed = 0, skipped = 0, pruned, listingReachedEnd, limitHit = !1, interrupted, stopReason, record = (article, filename, status) => {
+    let state = await loadSyncState(deps), sidecarIds = await readSidecarIds(deps, dir, files), nextState = { articles: { ...state.articles } }, limit = syncLimitOf(config), pulled = 0, failed = 0, skipped = 0, unfetchable = 0, pruned, listingReachedEnd, limitHit = !1, interrupted, stopReason, record = (article, filename, status) => {
       nextState.articles[String(article.id)] = { filename, status };
     };
     try {
@@ -841,12 +834,15 @@
           limitHit = !0;
           break;
         }
-        onProgress?.({
+        if (onProgress?.({
           phase: "downloading",
           index: i + 1,
           total: candidates.length,
           title: article.title
-        });
+        }), article.maybeEmpty === !0 && await hasNoContent(deps, config, authHeaders, article.id)) {
+          unfetchable += 1;
+          continue;
+        }
         let datePrefix = config.date_prefixed_filenames ? formatDatePrefix(article.created_at) : void 0, filename = chooseFilename(
           article.title,
           article.id,
@@ -873,6 +869,7 @@
       pulled,
       failed,
       skipped,
+      unfetchable,
       reachedEnd: listingReachedEnd && !interrupted && !limitHit,
       limitHit,
       interrupted,

@@ -19,14 +19,16 @@ interface ManifestJson {
 interface DeviceJson {
   title: string;
   config: { file: string };
+  token: { file: string; path: string };
   auth: {
+    type: string;
     request: {
       method: string;
       url: string;
       headers: Record<string, string>;
       body: string;
     };
-    token: { path?: string };
+    token_path: string;
   };
   browse: {
     format: string;
@@ -154,6 +156,9 @@ describe('device catalog content', () => {
     expect(raw.auth.request.url)
       .toBe('{cfg.server_url}/oauth/v2/token');
     expect(raw.auth.request.body).toBe('{cfg.auth_body}');
+    expect(raw.auth.type).toBe('password');
+    expect(raw.auth.token_path).toBe('access_token');
+    expect(raw.token).toEqual({ file: 'token.json', path: 'access_token' });
   });
 
   it('browses unread articles eight at a time', async () => {
@@ -164,11 +169,11 @@ describe('device catalog content', () => {
     expect(raw.browse.page_size).toBe(8);
   });
 
-  it('downloads EPUB exports into the configured article folder', async () => {
+  it('uses the literal default download folder (config.dest_dir overrides it)', async () => {
     const raw = await device();
 
     expect(raw.download.url).toContain('/export.epub');
-    expect(raw.download.dest_dir).toBe('{cfg.wallabag_dir}');
+    expect(raw.download.dest_dir).toBe('/Wallabag');
   });
 
   it('authorizes both browse and download with the stored token', async () => {

@@ -45,18 +45,19 @@ export const TemplateStringSchema = z.string().refine(hasWellFormedTemplates, {
 export const DeviceSchema = z.object({
   title: z.string(),
   config: z.object({ file: z.string() }),
-  auth: z.object({
+  token: z.object({
+    file: z.literal('token.json'),
+    path: z.literal('access_token'),
+  }),
+  auth: z.strictObject({
+    type: z.literal('password'),
     request: z.object({
       method: z.string(),
       url: TemplateStringSchema,
       headers: z.record(z.string(), TemplateStringSchema),
       body: TemplateStringSchema,
     }),
-    token: z.object({
-      file: z.string().optional(),
-      path: z.string().optional(),
-    }),
-    poll: z.record(z.string(), z.unknown()).optional(),
+    token_path: z.literal('access_token'),
   }),
   browse: z.object({
     format: z.enum(['json', 'xml']),
@@ -73,7 +74,8 @@ export const DeviceSchema = z.object({
   download: z.object({
     url: TemplateStringSchema,
     headers: z.record(z.string(), TemplateStringSchema).optional(),
-    dest_dir: TemplateStringSchema,
+    // Firmware does not expand templates here; config.dest_dir overrides this.
+    dest_dir: z.literal('/Wallabag'),
     filename: z.string(),
     sidecar: z
       .object({

@@ -219,9 +219,11 @@ describe('wallabag config article folder', () => {
     const parsed = WallabagConfigSchema.parse({
       ...wizardConfig,
       wallabag_dir: '/Books/Articles',
+      dest_dir: '/Books/Articles',
     });
 
     expect(parsed.wallabag_dir).toBe('/Books/Articles');
+    expect(parsed.dest_dir).toBe(parsed.wallabag_dir);
   });
 
   it('defaults to /Wallabag for configs written before it existed', () => {

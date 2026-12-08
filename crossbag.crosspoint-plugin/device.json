@@ -1,7 +1,9 @@
 {
   "title": "Crossbag",
   "config": { "file": "config.json" },
+  "token": { "file": "token.json", "path": "access_token" },
   "auth": {
+    "type": "password",
     "request": {
       "method": "POST",
       "url": "{cfg.server_url}/oauth/v2/token",
@@ -10,7 +12,7 @@
       },
       "body": "{cfg.auth_body}"
     },
-    "token": { "path": "access_token" }
+    "token_path": "access_token"
   },
   "browse": {
     "format": "json",
@@ -29,7 +31,7 @@
   },
   "download": {
     "url": "{cfg.server_url}/api/entries/{id}/export.epub",
-    "dest_dir": "{cfg.wallabag_dir}",
+    "dest_dir": "/Wallabag",
     "filename": "{title}.epub",
     "headers": {
       "Authorization": "Bearer {token}"
